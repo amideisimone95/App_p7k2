@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#4a5a6e">
+<meta name="theme-color" content="#2b2f3a">
 <meta name="color-scheme" content="light dark">
 <title>Patrimonio</title>
 <style>
@@ -96,7 +96,7 @@ h2.sec .sub{font-weight:400;white-space:nowrap}
 /* Motore contabile: funzioni pure, nessun accesso a DOM o database. */
 const Core=(()=>{
 const SCHEMA=2;
-const APP_VERSION='0.9.0';
+const APP_VERSION='0.9.1';
 const TIPI=['apertura','entrata','uscita','trasferimento','accantonamento','rilascio','rivalutazione'];
 const pad=n=>String(n).padStart(2,'0');
 const todayISO=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
@@ -276,7 +276,7 @@ const FONTS={sys:['Sistema','system-ui,-apple-system,sans-serif'],serif:['Serif'
 const isDark=()=>S.settings.tema==='dark'||(S.settings.tema!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
 function applyTheme(){const dark=isDark(),v=THEMES[themeOf(S.settings)][dark?'d':'l'],R=document.documentElement,r=R.style;
   if(S.settings.tema==='dark'||S.settings.tema==='light')R.dataset.tema=S.settings.tema;else delete R.dataset.tema;
-  VARS.forEach((n,i)=>r.setProperty(n,v[i]));
+  VARS.forEach((n,i)=>r.setProperty(n,v[i]));{const tc=document.querySelector('meta[name=theme-color]');if(tc)tc.content=v[0];}
   r.setProperty('--fs',TESTI.some(x=>x[0]===String(S.settings.testo))?S.settings.testo:'1');r.setProperty('--d',DENS.some(x=>x[0]===String(S.settings.densita))?S.settings.densita:'1');r.setProperty('--ff',(FONTS[S.settings.font]||FONTS.sys)[1]);}
 let S={accounts:[],categories:[],movements:[],funds:[],settings:{...DEFAULT_SET}},D,tab='home',movFilter='tutti',showAll=false,pianoTab='cat',repPeriodo='anno',collapsed=new Set(['_off']),pq='',repDa='',repA='',repConto='',repAll=false,mq='',mConto='',mDa='',mA='',mMax=200;
 const COLL=new Intl.Collator('it',{sensitivity:'base',numeric:true}),byName=(a,b)=>COLL.compare(a.nome,b.nome);
