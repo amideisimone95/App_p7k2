@@ -96,7 +96,7 @@ h2.sec .sub{font-weight:400;white-space:nowrap}
 /* Motore contabile: funzioni pure, nessun accesso a DOM o database. */
 const Core=(()=>{
 const SCHEMA=2;
-const APP_VERSION='0.9.1';
+const APP_VERSION='0.9.2';
 const TIPI=['apertura','entrata','uscita','trasferimento','accantonamento','rilascio','rivalutazione'];
 const pad=n=>String(n).padStart(2,'0');
 const todayISO=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
@@ -132,7 +132,7 @@ function derive(accounts,categories,movements,funds){
   const patrimonio=sum(acc);
   const riservato=sum(cat)+sum(fd);
   const rc={};for(const c of categories){const k=c.contoAppoggioId||'_nessuno';rc[k]=(rc[k]||0)+(cat[c.id]||0);} // riservato per conto di appoggio
-  for(const f of funds){const k=f.contoAppoggioId||'_nessuno';rc[k]=(rc[k]||0)+(fd[f.id]||0);} // quota libera dei fondi
+  for(const f of funds){const k=f.contoAppoggioId||'_nessuno';rc[k]=(rc[k]||0)+(fd[f.id]||0);} // quota libera delle categorie
   const fb={};for(const f of funds)fb[f.id]=(fd[f.id]||0)+categories.filter(c=>c.fondoId===f.id).reduce((a,c)=>a+(cat[c.id]||0),0); // saldo fondo = quota libera + voci
   return{acc,cat,fd,fb,rc,patrimonio,liquidi,riservato,liquidita:liquidi-riservato};
 }
@@ -140,10 +140,10 @@ function derive(accounts,categories,movements,funds){
 function checkIntegrity({accounts,categories,movements,funds=[]}){
   const e=[];
   const ids=(arr,n)=>{const s=new Set();for(const x of arr){if(!x||typeof x.id!=='string'||!x.id)e.push(n+': id mancante');else if(s.has(x.id))e.push(n+': id duplicato '+x.id);else s.add(x.id);}return s;};
-  const A=ids(accounts,'Conto'),C=ids(categories,'Categoria');const F=ids(funds,'Fondo');ids(movements,'Movimento');
-  for(const c of categories)if(c&&c.contoAppoggioId&&!A.has(c.contoAppoggioId))e.push('Categoria "'+c.nome+'": conto di appoggio inesistente');
-  for(const c of categories)if(c&&c.fondoId&&!F.has(c.fondoId))e.push('Categoria "'+c.nome+'": fondo inesistente');
-  for(const f of funds)if(f&&f.contoAppoggioId&&!A.has(f.contoAppoggioId))e.push('Fondo "'+f.nome+'": conto inesistente');
+  const A=ids(accounts,'Conto'),C=ids(categories,'Spesa programmata');const F=ids(funds,'Categoria');ids(movements,'Movimento');
+  for(const c of categories)if(c&&c.contoAppoggioId&&!A.has(c.contoAppoggioId))e.push('Spesa programmata "'+c.nome+'": conto di appoggio inesistente');
+  for(const c of categories)if(c&&c.fondoId&&!F.has(c.fondoId))e.push('Spesa programmata "'+c.nome+'": categoria inesistente');
+  for(const f of funds)if(f&&f.contoAppoggioId&&!A.has(f.contoAppoggioId))e.push('Categoria "'+f.nome+'": conto inesistente');
   const byId=new Map(movements.map(m=>[m.id,m]));const stornati=new Set();
   for(const m of movements){
     const w='Movimento '+String(m.id).slice(0,6)+': ';
@@ -153,7 +153,7 @@ function checkIntegrity({accounts,categories,movements,funds=[]}){
     if(!A.has(m.contoId))e.push(w+'conto inesistente');
     if(m.tipo==='trasferimento'&&(!A.has(m.contoDestId)||m.contoDestId===m.contoId))e.push(w+'conto destinazione non valido');
     if(m.categoriaId&&!C.has(m.categoriaId))e.push(w+'categoria inesistente');
-    if(m.fondoId&&!F.has(m.fondoId))e.push(w+'fondo inesistente');
+    if(m.fondoId&&!F.has(m.fondoId))e.push(w+'categoria inesistente');
     if((m.tipo==='accantonamento'||m.tipo==='rilascio')&&!m.categoriaId&&!m.fondoId)e.push(w+'manca destinazione');
     if(m.tipo==='uscita'&&(!Number.isInteger(m.prelievoDaAccantonato)||m.prelievoDaAccantonato<0||m.prelievoDaAccantonato>m.importo))e.push(w+'prelievo da accantonato non valido');
     if(m.tipo==='rivalutazione'&&m.segno!==1&&m.segno!==-1)e.push(w+'segno non valido');
@@ -165,9 +165,9 @@ function checkIntegrity({accounts,categories,movements,funds=[]}){
     }
   }
   if(!e.length){const d=derive(accounts,categories,movements,funds);
-    for(const f of funds)if((d.fd[f.id]||0)<0)e.push('Fondo "'+f.nome+'": quota libera negativa');
+    for(const f of funds)if((d.fd[f.id]||0)<0)e.push('Categoria "'+f.nome+'": quota libera negativa');
     if(Object.values(d.rc).reduce((a,b)=>a+b,0)!==d.riservato)e.push('Riservato per conto non coerente con il totale');
-    for(const c of categories)if((d.cat[c.id]||0)<0)e.push('Categoria "'+c.nome+'": accantonato negativo');
+    for(const c of categories)if((d.cat[c.id]||0)<0)e.push('Spesa programmata "'+c.nome+'": accantonato negativo');
     // controllo indipendente: patrimonio = aperture + entrate - uscite +/- rivalutazioni (trasferimenti e accantonamenti neutri)
     let p=0;for(const m of movements){const k=m.storno?-1:1;if(m.tipo==='apertura'||m.tipo==='entrata')p+=m.importo*k;else if(m.tipo==='uscita')p-=m.importo*k;else if(m.tipo==='rivalutazione')p+=m.segno*m.importo*k;}
     if(p!==d.patrimonio)e.push('Patrimonio non coerente con i movimenti ('+p+' vs '+d.patrimonio+')');}
@@ -175,9 +175,9 @@ function checkIntegrity({accounts,categories,movements,funds=[]}){
 }
 
 /* Piano di accantonamento. Slot = un contributo al mese nel giorno K (ultimo giorno se il mese e' piu' corto).
-   N = slot dal mese corrente (se non ancora confermato per la categoria, altrimenti dal successivo) fino all'ultimo slot PRIMA della scadenza.
+   N = slot dal mese corrente (se non ancora confermato per la spesa programmata, altrimenti dal successivo) fino all'ultimo slot PRIMA della scadenza.
    Metodi: recupero = ceil(residuo/N); ripartizione = previsto/mesi del ciclo (ultimo slot: chiude il residuo); custom = importo manuale, limitato al residuo.
-   Scaduta (scadenza <= oggi) o N=0: quota = residuo intero. Ritardo = max(0, atteso lineare - accantonato), ciclo contato da max(inizio ciclo, creazione categoria). */
+   Scaduta (scadenza <= oggi) o N=0: quota = residuo intero. Ritardo = max(0, atteso lineare - accantonato), ciclo contato da max(inizio ciclo, creazione spesa programmata). */
 function slotDate(y,m,K){return y+'-'+pad(m)+'-'+pad(Math.min(K,dim(y,m)));}
 function planCategory(c,ctx){
   const{today,K,accrued,confirmed}=ctx,pm=periodMonths(c),prev=c.importoPrevisto||0;
@@ -300,7 +300,7 @@ const confirmedThisMonth=id=>S.movements.some(m=>m.tipo==='accantonamento'&&m.ca
 const planOf=c=>Core.planCategory(c,{today:today(),K:S.settings.giornoAccantonamento,accrued:D.cat[c.id]||0,confirmed:confirmedThisMonth(c.id)});
 const groupActive=m=>m.gruppoId?S.movements.filter(x=>x.gruppoId===m.gruppoId&&!x.storno&&!D.stornati.has(x.id)):[m];
 function ripEligible(){const fn=c=>(c.fondoId&&fund(c.fondoId)?.nome)||'\uffff';return activeCats().filter(c=>c.accantonamentoAuto!==false&&c.contoAppoggioId&&acct(c.contoAppoggioId)&&!confirmedThisMonth(c.id)).map(c=>({c,p:planOf(c)})).filter(x=>['ok','subito','scaduta'].includes(x.p.stato)&&x.p.quota>0).sort((a,b)=>COLL.compare(fn(a.c),fn(b.c))||byName(a.c,b.c));}
-/* Aggregati di un fondo: quota libera (senza voce) + accantonato delle sue categorie. */
+/* Aggregati di una categoria: quota libera (senza voce) + accantonato delle sue spese programmate. */
 function fundStats(f){
   const cs=S.categories.filter(c=>c.fondoId===f.id),act=cs.filter(c=>c.attiva!==false);
   const pl=act.map(c=>({c,p:planOf(c)})).filter(x=>x.p.stato!=='nopiano');
@@ -320,21 +320,21 @@ const HELP=[
 ['Tipologia di spesa','<p>Etichetta per riconoscere la spesa. <b>Non cambia nessun calcolo</b>.</p><p><b>Obbligatoria</b>: non puoi evitarla. <b>Facoltativa programmata</b>: la scegli tu e la pianifichi. <b>Variabile</b>: torna ma con cifra incerta. <b>Non programmata</b>: imprevisti.</p><p class="es">Es.: bollo = obbligatoria; vacanza = facoltativa; benzina = variabile; riparazione = non programmata.</p>'],
 ['Periodicità','<p>Ogni quanto la spesa si ripresenta. Decide anche di quanti mesi si sposta la scadenza dopo ogni pagamento.</p><p><b>Occasionale</b>: una volta sola, si disattiva dopo il pagamento. <b>Variabile</b>: solo un budget mensile da monitorare, senza scadenza né accantonamento.</p><p class="es">Es.: assicurazione auto = annuale; bolletta rifiuti = trimestrale; benzina = variabile.</p>'],
 ['Ogni quanti mesi','<p>Mesi tra una scadenza e la successiva.</p><p class="es">Es.: 3 = ogni trimestre; 4 = tre volte l\'anno.</p>'],
-['Importo previsto','<p>Quanto pensi di pagare <b>a ogni scadenza</b>, non all\'anno. Se poi la cifra reale è diversa non è un problema: l\'avanzo resta nella categoria per il ciclo dopo, il disavanzo viene preso dalla liquidità.</p><p class="es">Es.: assicurazione 600 € annuale → 600. Bolletta 90 € ogni 3 mesi → 90.</p>'],
-['Budget mensile','<p>Tetto di spesa indicativo per il mese. Facoltativo: se lo lasci vuoto la categoria registra solo le spese, senza barra di avanzamento.</p><p class="es">Es.: benzina 150 € → vedi quanto ne hai già usato nel mese.</p>'],
+['Importo previsto','<p>Quanto pensi di pagare <b>a ogni scadenza</b>, non all\'anno. Se poi la cifra reale è diversa non è un problema: l\'avanzo resta nella spesa programmata per il ciclo dopo, il disavanzo viene preso dalla liquidità.</p><p class="es">Es.: assicurazione 600 € annuale → 600. Bolletta 90 € ogni 3 mesi → 90.</p>'],
+['Budget mensile','<p>Tetto di spesa indicativo per il mese. Facoltativo: se lo lasci vuoto la spesa programmata registra solo le spese, senza barra di avanzamento.</p><p class="es">Es.: benzina 150 € → vedi quanto ne hai già usato nel mese.</p>'],
 ['Prossima scadenza','<p>La data in cui pensi di pagare. Il piano accantona mese per mese per arrivarci pronto.</p><p>Se il giorno non è fisso, metti il <b>1° del mese previsto</b> e attiva «Giorno non fisso»: dopo ogni pagamento la scadenza si ricalcola da sola.</p><p class="es">Es.: bolletta che arriva «verso febbraio» → 01/02.</p>'],
 ['Dove tieni questi soldi','<p>Il conto su cui stanno davvero i soldi accantonati. L\'accantonamento è virtuale: non sposta denaro, indica da quale conto verranno presi. Se poi paghi da un altro conto, l\'app registra da sola il trasferimento.</p><p class="es">Es.: «Conto risparmio» per le spese dell\'anno; «Corrente» per quelle del mese.</p>'],
-['Fondo (macro','<p>Raggruppa più categorie sotto una voce unica, per vedere saldo e spese complessivi. È solo organizzazione, non cambia i calcoli.</p><p class="es">Es.: fondo «Automobile» con bollo, assicurazione, tagliando e revisione.</p>'],
+['Categoria (facoltativa','<p>Raggruppa più spese programmate sotto una voce unica, per vedere saldo e spese complessivi. È solo organizzazione, non cambia i calcoli.</p><p class="es">Es.: categoria «Automobile» con bollo, assicurazione, tagliando e revisione.</p>'],
 ['Già accantonato','<p>Quanto hai già messo da parte per questa spesa quando la crei, così il piano non riparte da zero. Viene riservato dalla liquidità: il patrimonio non cambia.</p><p class="es">Es.: assicurazione 600 € con 200 € già da parte → inserisci 200.</p>'],
 ['Metodo di calcolo','<p>Come si distribuisce l\'accantonamento mensile.</p><p><b>Ripartizione</b>: quota uguale ogni mese (previsto ÷ mesi del periodo). <b>Recupero</b>: ciò che manca ÷ mesi rimasti, si adegua se salti dei mesi. <b>Personalizzato</b>: la cifra la scegli tu.</p><p class="es">Es.: 600 € annuali, ripartizione = 50 €/mese. Con 200 € già messi e 4 mesi alla scadenza, recupero = 100 €/mese.</p>'],
 ['Accantonamento mensile personalizzato','<p>Cifra fissa messa da parte ogni mese, qualunque sia il previsto. Non supera mai quanto manca alla scadenza.</p>'],
-['Categoria','<p>A cosa appartiene la spesa. Se scegli una categoria periodica, puoi spuntare «chiude il ciclo» per avanzare la scadenza. Senza categoria è una <b>spesa non programmata</b>: esce dalla liquidità libera.</p><p class="es">Es.: bolletta rifiuti → categoria «Rifiuti»; un caffè → nessuna categoria.</p>'],
-['Oppure assegna a un fondo','<p>Per una spesa senza categoria ma che appartiene a un fondo: compare nel resoconto di quel fondo. Serve una nota che dica cosa hai comprato.</p><p class="es">Es.: sistema di allarme → fondo «Casa», nota «Allarme».</p>'],
+['Spesa programmata','<p>A cosa appartiene la spesa. Se scegli una spesa programmata periodica, puoi spuntare «chiude il ciclo» per avanzare la scadenza. Se non ne scegli nessuna è una <b>spesa non programmata</b>: esce dalla liquidità libera.</p><p class="es">Es.: bolletta rifiuti → spesa programmata «Rifiuti»; un caffè → nessuna spesa programmata.</p>'],
+['Oppure assegna a una categoria','<p>Per una spesa non programmata ma che appartiene a una categoria: compare nel resoconto di quella categoria. Serve una nota che dica cosa hai comprato.</p><p class="es">Es.: sistema di allarme → categoria «Casa», nota «Allarme».</p>'],
 ['Tipo di entrata','<p>Solo classificazione dell\'entrata, non cambia i saldi.</p><p class="es">Es.: stipendio, rimborso spese, entrata occasionale.</p>'],
 ['Tipo','<p><b>Disponibilità liquida</b>: soldi che puoi spendere (conto, contanti); partecipa a liquidità e accantonamenti. <b>Bene non liquido</b>: ha un valore ma non si spende (casa, auto); conta nel patrimonio e lo aggiorni a mano.</p>',1],
 ['Saldo iniziale','<p>Quanto c\'è sul conto <b>oggi</b>: è il punto di partenza, poi lo modificano i movimenti. Per un bene, il suo valore stimato.</p><p class="es">Es.: sul conto hai 1.250,00 € → inserisci 1250.</p>'],
-['Obiettivo','<p>Cifra che vuoi raggiungere nel fondo, solo come riferimento per la percentuale. Se lo lasci vuoto si usa la somma dei previsti delle sue voci.</p>'],
-['Conto per la quota libera','<p>La quota libera è denaro del fondo non legato a una categoria. Qui indichi su quale conto sta.</p>'],
+['Obiettivo','<p>Cifra che vuoi raggiungere nella categoria, solo come riferimento per la percentuale. Se lo lasci vuoto si usa la somma dei previsti delle sue voci.</p>'],
+['Conto per la quota libera','<p>La quota libera è denaro della categoria non legato a una spesa programmata. Qui indichi su quale conto sta.</p>'],
 ['Giorno del mese per gli accantonamenti','<p>Giorno in cui «matura» la quota mensile. Conviene scegliere un giorno dopo l\'arrivo dello stipendio.</p><p class="es">Es.: stipendio il 27 → imposta 28.</p>']
 ];
 function decorate(){if(S.settings.aiuti==='0')return;const sh=$('#sheet');
@@ -381,10 +381,10 @@ function createMov(b,f){
   addMov(b,m);recompute();return m;
 }
 
-/* Accantonamento: nessun effetto sui conti; riserva denaro sul conto di appoggio della categoria. */
+/* Accantonamento: nessun effetto sui conti; riserva denaro sul conto di appoggio della spesa programmata. */
 function createAcc(b,c,imp,mese,nota){const m={id:uid(),data:today(),tipo:'accantonamento',importo:imp,contoId:c.contoAppoggioId,categoriaId:c.id,istantaneaCategoria:{nome:c.nome,tipoSpesa:c.tipoSpesa},meseRif:mese||null,nota:nota||'',creatoIl:new Date().toISOString()};m.gruppoId=m.id;addMov(b,m);return m;}
 
-/* Quota libera di un fondo (senza voce): riserva denaro sul conto del fondo. */
+/* Quota libera di una categoria (senza voce): riserva denaro sul conto della categoria. */
 function createFundAcc(b,f,imp,tipo){const m={id:uid(),data:today(),tipo:tipo||'accantonamento',importo:imp,contoId:f.contoAppoggioId||S.accounts.find(a=>a.tipo!=='bene')?.id,fondoId:f.id,istantaneaFondo:{id:f.id,nome:f.nome},nota:'',creatoIl:new Date().toISOString()};m.gruppoId=m.id;addMov(b,m);return m;}
 
 /* ===== Viste ===== */
@@ -408,9 +408,9 @@ function vHome(){
   const banner=S.movements.length&&(age===null||age>=7)?`<div class="card warn" onclick="App.go('altro')"><b class="bad">Backup ${age===null?'mai eseguito':'vecchio di '+age+' giorni'}</b><div class="sub">I dati sono solo su questo telefono. Tocca per fare un backup.</div></div>`:'';
   const row=(click,title,sub,cls)=>`<div class="lrow" onclick="${click}"><div><b>${title}</b><div class="sub ${cls||''}">${sub}</div></div><span class="sub">›</span></div>`;
   const todo=[];
-  if(rip.length)todo.push(row('App.ripSheet()','Ripartizione del mese',`${rip.length} categorie · ${fmt(mensile)}`));
-  if(rit.length)todo.push(row("App.go('piano')",'In ritardo sul piano',`${rit.length} categorie · ${fmt(ritTot)} da recuperare`,'bad'));
-  if(senza.length)todo.push(row("App.go('piano')",`${senza.length} categorie senza conto di appoggio`,'Scegli dove tieni i soldi accantonati','bad'));
+  if(rip.length)todo.push(row('App.ripSheet()','Ripartizione del mese',`${rip.length} spese programmate · ${fmt(mensile)}`));
+  if(rit.length)todo.push(row("App.go('piano')",'In ritardo sul piano',`${rit.length} spese programmate · ${fmt(ritTot)} da recuperare`,'bad'));
+  if(senza.length)todo.push(row("App.go('piano')",`${senza.length} spese programmate senza conto di appoggio`,'Scegli dove tieni i soldi accantonati','bad'));
   if(lib<0)todo.push(row("App.go('altro')",'Sovra-accantonamento',`Accantonato oltre la liquidità di ${fmt(-lib)}`,'bad'));
   if(!todo.length)todo.push(`<div class="lrow" style="cursor:default"><div><b class="ok">Tutto a posto</b><div class="sub">Niente da fare per questo mese.</div></div></div>`);
   const sc=act.filter(c=>c.prossimaScadenza).sort((a,b)=>a.prossimaScadenza.localeCompare(b.prossimaScadenza)).slice(0,5);
@@ -420,21 +420,21 @@ function vHome(){
   <div class="leg"><span><span class="dot" style="background:var(--ok)"></span>Libero <b class="${lib<0?'bad':''}">${fmt(lib)}</b></span><span><span class="dot" style="background:var(--ac)"></span>Accantonato <b>${fmt(acc)}</b></span>${beni>0?`<span><span class="dot" style="background:var(--mut)"></span>Beni <b>${fmt(beni)}</b></span>`:''}</div></div>
   <div class="grid"><div class="card kpi"><small>Entrate di ${mese}</small><b class="ok">+${fmt(m.e)}</b></div><div class="card kpi"><small>Uscite di ${mese}</small><b>−${fmt(m.u)}</b></div></div>
   <div class="list"><h4>Da fare</h4>${todo.join('')}</div>
-  <div class="list"><h4>Prossime scadenze</h4>${sc.length?sc.map(c=>{const g=daysTo(c.prossimaScadenza);return`<div class="lrow" onclick="App.catSheet('${c.id}')"><div><b>${esc(cn(c))}</b><div class="sub ${g<0?'bad':''}">${fdate(c.prossimaScadenza)} · ${g<0?'scaduta da '+(-g)+' gg':g===0?'oggi':'tra '+g+' gg'}</div></div><b>${fmt(c.importoPrevisto)}</b></div>`;}).join(''):`<div class="lrow" style="cursor:default"><span class="sub">Nessuna scadenza. Aggiungi categorie in "Piano".</span></div>`}</div>
+  <div class="list"><h4>Prossime scadenze</h4>${sc.length?sc.map(c=>{const g=daysTo(c.prossimaScadenza);return`<div class="lrow" onclick="App.catSheet('${c.id}')"><div><b>${esc(cn(c))}</b><div class="sub ${g<0?'bad':''}">${fdate(c.prossimaScadenza)} · ${g<0?'scaduta da '+(-g)+' gg':g===0?'oggi':'tra '+g+' gg'}</div></div><b>${fmt(c.importoPrevisto)}</b></div>`;}).join(''):`<div class="lrow" style="cursor:default"><span class="sub">Nessuna scadenza. Aggiungi spese programmate in "Piano".</span></div>`}</div>
   <div class="list"><h4>Conti</h4>${S.accounts.filter(a=>a.attiva!==false).map(a=>`<div class="lrow" onclick="App.go('altro')"><div><b>${esc(a.nome)}</b><div class="sub">${a.tipo==='bene'?'Bene (non liquido)':'Libero <span class="'+(libero(a)<0?'bad':'')+'">'+fmt(libero(a))+'</span> · riservato '+fmt(D.rc[a.id]||0)}</div></div><b>${fmt(D.acc[a.id]||0)}</b></div>`).join('')}${D.rc._nessuno?`<div class="lrow" style="cursor:default"><span class="sub">Accantonato senza conto di appoggio: ${fmt(D.rc._nessuno)}</span></div>`:''}</div>`;
 }
 function vPiano(){
   const act=activeCats(),off=S.categories.filter(c=>c.attiva===false),rip=ripEligible();
   const da=act.map(c=>planOf(c)).filter(p=>p.stato!=='nopiano').reduce((s,p)=>s+p.residuo,0);
-  const head=`<div class="card"><div class="row"><span class="sub">Ancora da accantonare</span><b>${fmt(da)}</b></div></div><button class="btn pri full" style="margin:0 0 8px" onclick="App.ripSheet()">Ripartizione del mese${rip.length?` (${rip.length} · ${fmt(rip.reduce((s,x)=>s+x.p.quota,0))})`:''}</button><div class="seg" style="margin-top:8px"><button class="${pianoTab==='cat'?'on':''}" onclick="App.pTab('cat')">Categorie</button><button class="${pianoTab==='fondi'?'on':''}" onclick="App.pTab('fondi')">Fondi</button></div>`;
+  const head=`<div class="card"><div class="row"><span class="sub">Ancora da accantonare</span><b>${fmt(da)}</b></div></div><button class="btn pri full" style="margin:0 0 8px" onclick="App.ripSheet()">Ripartizione del mese${rip.length?` (${rip.length} · ${fmt(rip.reduce((s,x)=>s+x.p.quota,0))})`:''}</button><div class="seg" style="margin-top:8px"><button class="${pianoTab==='cat'?'on':''}" onclick="App.pTab('cat')">Spese programmate</button><button class="${pianoTab==='fondi'?'on':''}" onclick="App.pTab('fondi')">Categorie</button></div>`;
   if(pianoTab==='fondi'){
     const fs=S.funds.filter(f=>f.attivo!==false),fo=S.funds.filter(f=>f.attivo===false);
     const fl=f=>{const st=fundStats(f);return`<div class="item" onclick="App.fundSheet('${f.id}')"><div class="row"><b>${esc(f.nome)}</b><span class="badge">${st.cs.length} ${st.cs.length===1?'voce':'voci'}</span></div><div class="sub">Accantonato <b>${fmt(st.saldo)}</b>${st.target?' di '+fmt(st.target):''}</div><div class="bar"><i style="width:${st.pct}%"></i></div><div class="sub">${st.sc?'Prossima scadenza '+fdate(st.sc):'Nessuna scadenza'}${st.quota?' · quota consigliata '+fmt(st.quota):''}${st.ritardo>0?` · <span class="bad">in ritardo di ${fmt(st.ritardo)}</span>`:''}</div></div>`;};
-    return head+`<button class="btn full" style="margin:0 0 10px" onclick="App.fundForm()">+ Nuovo fondo</button>`+(fs.length?fs.map(fl).join(''):`<div class="card sub">Un fondo raggruppa più voci di spesa (es. Automobile: bollo, assicurazione, tagliando). Crealo qui, poi assegnalo alle categorie.</div>`)+(fo.length?`<h2>Disattivati</h2>`+fo.map(fl).join(''):'');
+    return head+`<button class="btn full" style="margin:0 0 10px" onclick="App.fundForm()">+ Nuova categoria</button>`+(fs.length?fs.map(fl).join(''):`<div class="card sub">Una categoria raggruppa più voci di spesa (es. Automobile: bollo, assicurazione, tagliando). Creala qui, poi assegnala alle spese programmate.</div>`)+(fo.length?`<h2>Disattivate</h2>`+fo.map(fl).join(''):'');
   }
-  let grp=true; // nelle sezioni per fondo il nome del fondo non va ripetuto su ogni riga
+  let grp=true; // nelle sezioni per categoria il nome della categoria non va ripetuto su ogni riga
   const line=c=>{
-    const acc=D.cat[c.id]||0,mth=curYM(),fo=c.fondoId&&fund(c.fondoId),fb=fo&&!grp?` · Fondo: ${esc(fo.nome)}`:'';
+    const acc=D.cat[c.id]||0,mth=curYM(),fo=c.fondoId&&fund(c.fondoId),fb=fo&&!grp?` · Categoria: ${esc(fo.nome)}`:'';
     if(c.periodicita==='variabile'){const sp=S.movements.filter(m=>m.tipo==='uscita'&&m.categoriaId===c.id&&m.data.startsWith(mth)).reduce((s,m)=>s+m.importo*(m.storno?-1:1),0);const p=c.importoPrevisto?Math.min(100,Math.round(sp*100/c.importoPrevisto)):0;
       return`<div class="item" onclick="App.catSheet('${c.id}')"><div class="row"><b>${esc(c.nome)}</b><span class="badge">${TIPO_SPESA[c.tipoSpesa]}</span></div><div class="sub">${c.importoPrevisto?'Budget mensile '+fmt(c.importoPrevisto):'Senza budget'}${fb}</div>${c.importoPrevisto?`<div class="bar"><i style="width:${p}%"></i></div>`:''}<div class="sub">Speso nel mese ${fmt(sp)}${c.importoPrevisto?' ('+p+'%)':''}</div></div>`;}
     const p=planOf(c);
@@ -444,19 +444,19 @@ function vPiano(){
   const secs=[];
   for(const f of S.funds.filter(f=>f.attivo!==false).sort((a,b)=>a.nome.localeCompare(b.nome))){const cs=act.filter(c=>c.fondoId===f.id).sort(byDue);if(cs.length)secs.push({id:f.id,nome:f.nome,cs,saldo:D.fb[f.id]||0});}
   const nofund=act.filter(c=>!(c.fondoId&&fund(c.fondoId)&&fund(c.fondoId).attivo!==false)).sort(byDue);
-  if(nofund.length)secs.push({id:'_none',nome:'Senza fondo',cs:nofund,saldo:nofund.reduce((a,c)=>a+(D.cat[c.id]||0),0)});
+  if(nofund.length)secs.push({id:'_none',nome:'Senza categoria',cs:nofund,saldo:nofund.reduce((a,c)=>a+(D.cat[c.id]||0),0)});
   const nm=(c,x)=>(c.nome+' '+(x||'')).toLowerCase(),tag=(c,h)=>line(c).replace('<div class="item"',`<div class="item" data-n="${esc(nm(c,c.fondoId&&fund(c.fondoId)?.nome))}"`);
   const sec=x=>{const cl=collapsed.has(x.id)&&!pq;return`<div class="sg"><h2 class="sec" onclick="App.toggleSec('${x.id}')"><span>${collapsed.has(x.id)?'▸':'▾'} ${esc(x.nome)}</span><span class="sub">${x.cs.length} ${x.cs.length===1?'voce':'voci'}${x.saldo!=null?' · '+fmt(x.saldo):''}</span></h2><div class="sbody"${cl?' style="display:none"':''}>${x.cs.map(c=>tag(c)).join('')}</div></div>`;};
-  const srch=S.categories.length>6?`<input id="pq" type="search" placeholder="Cerca categoria o fondo…" value="${esc(pq)}" oninput="App.filtraPiano(this.value)" style="margin:0 0 10px">`:'';
-  return head+`<button class="btn full" style="margin:0 0 10px" onclick="App.catSheet()">+ Nuova categoria di spesa</button>`+srch+
-   (secs.length?secs.map(sec).join(''):`<div class="card sub">Nessuna categoria.</div>`)+
+  const srch=S.categories.length>6?`<input id="pq" type="search" placeholder="Cerca spesa o categoria…" value="${esc(pq)}" oninput="App.filtraPiano(this.value)" style="margin:0 0 10px">`:'';
+  return head+`<button class="btn full" style="margin:0 0 10px" onclick="App.catSheet()">+ Nuova spesa programmata</button>`+srch+
+   (secs.length?secs.map(sec).join(''):`<div class="card sub">Nessuna spesa programmata.</div>`)+
    (off.length?(grp=false,sec({id:'_off',nome:'Disattivate',cs:off.sort(byName),saldo:null})):'')+
    `<div id="nores" class="card sub" style="display:none">Nessun risultato.</div>`+
-   `<div class="card sub">Il resoconto delle spese per fondo e per voce è in Report. Tocca il titolo di un gruppo per comprimerlo.</div>`;
+   `<div class="card sub">Il resoconto delle spese per categoria e per voce è in Report. Tocca il titolo di un gruppo per comprimerlo.</div>`;
 }
 function movTitle(m){
   switch(m.tipo){
-    case'uscita':return (m.istantaneaCategoria?.nome&&lbl(m.istantaneaCategoria.nome,m.istantaneaFondo?.nome))||m.nota||(m.istantaneaFondo?'Da fondo '+m.istantaneaFondo.nome:'Spesa non programmata');
+    case'uscita':return (m.istantaneaCategoria?.nome&&lbl(m.istantaneaCategoria.nome,m.istantaneaFondo?.nome))||m.nota||(m.istantaneaFondo?'Da categoria '+m.istantaneaFondo.nome:'Spesa non programmata');
     case'entrata':return FONTE[m.fonte]||'Entrata';
     case'trasferimento':return accName(m.contoId)+' → '+accName(m.contoDestId)+(m.auto?' (automatico)':'');
     case'apertura':return'Saldo iniziale · '+accName(m.contoId);
@@ -484,13 +484,13 @@ function movList(){
 function vMov(){
   const chips=[['tutti','Tutti'],['entrata','Entrate'],['uscita','Uscite'],['trasferimento','Trasf.']].map(([k,l])=>`<button class="${movFilter===k?'on':''}" onclick="App.filt('${k}')">${l}</button>`).join('');
   const adv=mConto||mDa||mA;
-  return`<div class="seg">${chips}</div><input id="mq" type="search" placeholder="Cerca: nome, nota, importo, conto, fondo…" value="${esc(mq)}" oninput="App.movSearch(this.value)" style="margin:0 0 8px">`+
+  return`<div class="seg">${chips}</div><input id="mq" type="search" placeholder="Cerca: nome, nota, importo, conto, categoria…" value="${esc(mq)}" oninput="App.movSearch(this.value)" style="margin:0 0 8px">`+
   `<details${adv?' open':''} style="margin-bottom:10px"><summary class="sub" style="padding:6px 2px">Altri filtri (conto, date)${adv?' · attivi':''}</summary><label>Conto</label><select onchange="App.movF('c',this.value)"><option value="">Tutti i conti</option>${S.accounts.filter(a=>a.tipo!=='bene').map(a=>opt(a.id,a.nome,a.id===mConto)).join('')}</select><div class="row" style="gap:8px"><div style="flex:1"><label>Dal</label><input type="date" value="${mDa}" onchange="App.movF('da',this.value)"></div><div style="flex:1"><label>Al</label><input type="date" value="${mA}" onchange="App.movF('a',this.value)"></div></div><button class="btn full" style="margin-top:8px" onclick="App.movReset()">Azzera ricerca e filtri</button></details>`+
   `<div id="mlist">${movList()}</div>`+
   `<div class="chk"><input type="checkbox" id="sa" ${showAll?'checked':''} onchange="App.toggleAll(this.checked)"><label style="margin:0" for="sa">Mostra annullati e storni</label></div>`;
 }
-/* Spese (uscite, al netto degli storni) raggruppate per fondo e per voce. Il fondo e' quello registrato sul movimento;
-   per le spese precedenti alla 0.3 si usa il fondo attuale della categoria. */
+/* Spese (uscite, al netto degli storni) raggruppate per categoria e per voce. La categoria è quella registrata sul movimento;
+   per le spese precedenti alla 0.3 si usa la categoria attuale della spesa programmata. */
 function repRange(per){const t=today(),y=t.slice(0,4),ym=t.slice(0,7),first=S.movements.filter(m=>m.tipo!=='apertura').map(m=>m.data).sort()[0]||t;
   const dd=(a,b)=>Math.max(1,Math.round((new Date(b)-new Date(a))/864e5)+1);
   if(per==='mese')return{da:ym+'-01',a:ym+'-31',giorni:365/12};
@@ -512,7 +512,7 @@ function spesaPerFondo(per){
   for(const m of S.movements){
     if(m.tipo!=='uscita'||!match(m.data)||(repConto&&m.contoId!==repConto))continue;
     const k=m.storno?-1:1,fid=m.istantaneaFondo?.id??(m.categoriaId?cat(m.categoriaId)?.fondoId:null)??null,fo=fid&&fund(fid);
-    const x=fo?g(fo.id,fo.nome):g('_none','Senza fondo'),voce=m.istantaneaCategoria?.nome||m.nota||'Senza descrizione';
+    const x=fo?g(fo.id,fo.nome):g('_none','Senza categoria'),voce=m.istantaneaCategoria?.nome||m.nota||'Senza descrizione';
     x.tot+=m.importo*k;x.voci.set(voce,(x.voci.get(voce)||0)+m.importo*k);x.movs.push(m);
   }
   return[...G.values()];
@@ -527,7 +527,7 @@ function vRep(){
   const card=x=>{
     const v=[...x.voci.entries()].filter(e=>e[1]!==0).sort((a,b)=>b[1]-a[1]),top=v.slice(0,5),rest=v.slice(5).reduce((s,e)=>s+e[1],0);if(rest)top.push(['Altre voci',rest]);
     const mx=Math.max(1,top[0]?.[1]||1),f=fund(x.key),prev=per==='anno'&&f?previstoAnnuo(f):0;
-    return`<div class="item" onclick="App.fundRep('${x.key}')"><div class="row"><b>${esc(x.nome)}</b><b>${fmt(x.tot)}</b></div><div class="sub">${f?'Accantonato ora '+fmt(D.fb[f.id]||0):'Spese non assegnate a un fondo'}${prev?` · previsto annuo delle voci periodiche ${fmt(prev)}`:''}</div>`+
+    return`<div class="item" onclick="App.fundRep('${x.key}')"><div class="row"><b>${esc(x.nome)}</b><b>${fmt(x.tot)}</b></div><div class="sub">${f?'Accantonato ora '+fmt(D.fb[f.id]||0):'Spese non assegnate a una categoria'}${prev?` · previsto annuo delle voci periodiche ${fmt(prev)}`:''}</div>`+
       (top.length?top.map(([n,a])=>`<div style="margin-top:8px"><div class="row"><span>${esc(n)}</span><span>${fmt(a)}</span></div><div class="bar"><i style="width:${Math.max(2,Math.round(Math.max(0,a)*100/mx))}%"></i></div></div>`).join(''):`<div class="sub" style="margin-top:6px">Nessuna spesa ${lab}.</div>`)+`</div>`;};
   const rows=[],t=Core.parseISO(today());
   for(let i=5;i>=0;i--){const ym=Core.addMonthsISO(`${t.y}-${String(t.m).padStart(2,'0')}-01`,-i).slice(0,7);const s=monthSums(ym,repConto);rows.push(`<tr><td>${ym.slice(5)}/${ym.slice(2,4)}</td><td>${fmt(s.e)}</td><td>${fmt(s.u)}</td><td class="${s.e-s.u<0?'bad':'ok'}">${fmt(s.e-s.u)}</td></tr>`);}
@@ -537,16 +537,16 @@ function vRep(){
   const fl=S.funds.filter(f=>f.attivo!==false||(D.fb[f.id]||0)!==0).map(f=>{const vs=SR.map(x=>x.fb[f.id]||0),d=vs[vs.length-1]-vs[0];return`<div class="lrow" style="cursor:default"><div style="flex:1;min-width:0"><b>${esc(f.nome)}</b><div class="sub">12 mesi fa ${fmt(vs[0])}</div></div><div style="width:84px;margin:0 10px">${spark(vs,84,28,1.5)}</div><div style="text-align:right"><b>${fmt(vs[vs.length-1])}</b><div class="sub ${d<0?'bad':''}">${d>=0?'+':''}${fmt(d)}</div></div></div>`;}).join('');
   // previsto vs effettivo
   let pve='';
-  if(repConto)pve=`<div class="card sub">Previsto vs effettivo non è disponibile con il filtro conto: il previsto è per categoria, non per conto.</div>`;
+  if(repConto)pve=`<div class="card sub">Previsto vs effettivo non è disponibile con il filtro conto: il previsto è per spesa programmata, non per conto.</div>`;
   else{
     const sp={};for(const m of S.movements){if(m.tipo!=='uscita'||!m.categoriaId||m.data<R.da||m.data>R.a)continue;sp[m.categoriaId]=(sp[m.categoriaId]||0)+m.importo*(m.storno?-1:1);}
     const ann=c=>c.periodicita==='variabile'?(c.importoPrevisto||0)*12:Core.periodMonths(c)>0?Math.round((c.importoPrevisto||0)*12/Core.periodMonths(c)):0;
     const P=S.categories.map(c=>{const a=ann(c),prev=Math.round(a*R.giorni/365),s=sp[c.id]||0;return{c,prev,s,diff:s-prev};}).filter(x=>(x.c.attiva!==false&&x.prev>0)||x.s!==0).sort((a,b)=>b.diff-a.diff||byName(a.c,b.c));
     const sh=repAll?P:P.slice(0,10);
-    pve=P.length?sh.map(x=>{const pc=x.prev?Math.round(x.s*100/x.prev):null;return`<div class="lrow" style="cursor:default;display:block"><div class="row"><b>${esc(cn(x.c))}</b><span class="${x.prev&&x.s>x.prev*1.1?'bad':''}">${fmt(x.s)} / ${x.prev?fmt(x.prev):'—'}</span></div><div class="bar"><i style="width:${x.prev?Math.min(100,Math.max(2,pc)):(x.s?100:0)}%"></i></div><div class="sub">${pc===null?'Nessun previsto':pc+'% del previsto · '+(x.diff>0?'+':'')+fmt(x.diff)}</div></div>`;}).join('')+(P.length>10?`<button class="btn full" onclick="App.repMore()">${repAll?'Mostra solo le prime 10':'Mostra tutte ('+P.length+')'}</button>`:'')+`<div class="card sub">Previsto = importo previsto riportato su base annua e proporzionato ai giorni del periodo. Le spese concentrate (bollo, assicurazione) sono confrontabili solo su periodi lunghi.</div>`:`<div class="card sub">Nessuna categoria con previsto nel periodo.</div>`;}
+    pve=P.length?sh.map(x=>{const pc=x.prev?Math.round(x.s*100/x.prev):null;return`<div class="lrow" style="cursor:default;display:block"><div class="row"><b>${esc(cn(x.c))}</b><span class="${x.prev&&x.s>x.prev*1.1?'bad':''}">${fmt(x.s)} / ${x.prev?fmt(x.prev):'—'}</span></div><div class="bar"><i style="width:${x.prev?Math.min(100,Math.max(2,pc)):(x.s?100:0)}%"></i></div><div class="sub">${pc===null?'Nessun previsto':pc+'% del previsto · '+(x.diff>0?'+':'')+fmt(x.diff)}</div></div>`;}).join('')+(P.length>10?`<button class="btn full" onclick="App.repMore()">${repAll?'Mostra solo le prime 10':'Mostra tutte ('+P.length+')'}</button>`:'')+`<div class="card sub">Previsto = importo previsto riportato su base annua e proporzionato ai giorni del periodo. Le spese concentrate (bollo, assicurazione) sono confrontabili solo su periodi lunghi.</div>`:`<div class="card sub">Nessuna spesa programmata con previsto nel periodo.</div>`;}
   return`<div class="seg">${chips}</div><div class="card">${filt}</div><div class="card"><div class="row"><span class="sub">Speso ${lab}${repConto?' (conto filtrato)':''}</span><b>${fmt(tot)}</b></div></div>`+
-   `<h2>Evoluzione</h2>`+evo+(fl?`<div class="list"><h4>Fondi (saldo accantonato)</h4>${fl}</div>`:'')+
-   `<h2>Spese per fondo</h2>`+(L.length?L.map(card).join(''):`<div class="card sub">Nessun fondo né spesa. Crea i fondi in Piano.</div>`)+
+   `<h2>Evoluzione</h2>`+evo+(fl?`<div class="list"><h4>Categorie (saldo accantonato)</h4>${fl}</div>`:'')+
+   `<h2>Spese per categoria</h2>`+(L.length?L.map(card).join(''):`<div class="card sub">Nessuna categoria né spesa. Crea le categorie in Piano.</div>`)+
    `<h2>Previsto vs effettivo per voce</h2><div class="list">${pve}</div>`+
    `<h2>Andamento ultimi 6 mesi</h2><div class="card"><table><tr><th>Mese</th><th>Entrate</th><th>Uscite</th><th>Saldo</th></tr>${rows.join('')}</table></div>`;
 }
@@ -575,8 +575,8 @@ const App={
     const accs=S.accounts.filter(a=>a.tipo!=='bene'&&(a.attiva!==false||(o&&(o.contoId===a.id||o.contoDestId===a.id))));
     const cats=S.categories.filter(c=>c.attiva!==false||(o&&o.categoriaId===c.id));
     App._cats=cats.map(c=>({id:c.id,nome:c.nome,label:c.nome+(c.attiva===false?' (disattivata)':''),fondo:(c.fondoId&&fund(c.fondoId)?.nome)||'\uffff'}));
-    const catSearch=cats.length>8?`<input id="f_q" type="search" placeholder="Cerca categoria…" oninput="App.filtraCat(this.value)" style="margin-bottom:6px">`:'';
-    const catOpts=(()=>{const g={};App._cats.forEach(c=>(g[c.fondo]=g[c.fondo]||[]).push(c));return Object.keys(g).sort((a,b)=>a==='\uffff'?1:b==='\uffff'?-1:COLL.compare(a,b)).map(k=>`<optgroup label="${esc(k==='\uffff'?'Senza fondo':k)}">${g[k].map(c=>opt(c.id,c.label,o&&o.categoriaId===c.id)).join('')}</optgroup>`).join('');})();
+    const catSearch=cats.length>8?`<input id="f_q" type="search" placeholder="Cerca spesa…" oninput="App.filtraCat(this.value)" style="margin-bottom:6px">`:'';
+    const catOpts=(()=>{const g={};App._cats.forEach(c=>(g[c.fondo]=g[c.fondo]||[]).push(c));return Object.keys(g).sort((a,b)=>a==='\uffff'?1:b==='\uffff'?-1:COLL.compare(a,b)).map(k=>`<optgroup label="${esc(k==='\uffff'?'Senza categoria':k)}">${g[k].map(c=>opt(c.id,c.label,o&&o.categoriaId===c.id)).join('')}</optgroup>`).join('');})();
     const last=[...S.movements].reverse().find(m=>!m.storno&&m.tipo!=='apertura'&&m.tipo!=='rivalutazione'&&accs.some(a=>a.id===m.contoId));
     const defAcc=o?o.contoId:(last?.contoId||accs[0]?.id);
     const sel=(arr,cur)=>arr.map(a=>opt(a.id,a.nome,a.id===cur)).join('');
@@ -584,8 +584,8 @@ const App={
     openSheet(`<h3>${o?'Modifica movimento':'Nuovo movimento'}</h3>
     ${o?'':`<div class="seg" id="seg">${[['uscita','Uscita'],['entrata','Entrata'],['trasferimento','Trasferimento']].map(([k,l])=>`<button class="${k===tipo?'on':''}" onclick="App.setTipo('${k}')">${l}</button>`).join('')}</div>`}
     <input type="hidden" id="f_tipo" value="${tipo}">
-    <div class="t t-uscita"><label>Categoria</label>${catSearch}<select id="f_cat" onchange="App.catChanged()"><option value="">— Spesa non programmata —</option>${catOpts}</select></div>
-    <div class="t t-uscita"><div id="w_fondo" style="display:none"><label>Oppure assegna a un fondo (spesa senza categoria)</label><select id="f_fondo" onchange="App.fundField();App.sposta()"><option value="">— nessuno —</option>${fundOpts}</select></div></div>
+    <div class="t t-uscita"><label>Spesa programmata</label>${catSearch}<select id="f_cat" onchange="App.catChanged()"><option value="">— Spesa non programmata —</option>${catOpts}</select></div>
+    <div class="t t-uscita"><div id="w_fondo" style="display:none"><label>Oppure assegna a una categoria (spesa non programmata)</label><select id="f_fondo" onchange="App.fundField();App.sposta()"><option value="">— nessuno —</option>${fundOpts}</select></div></div>
     <div class="t t-entrata"><label>Tipo di entrata</label><select id="f_fonte">${Object.entries(FONTE).map(([k,l])=>opt(k,l,o&&o.fonte===k)).join('')}</select></div>
     <label>Importo (€)</label><input id="f_imp" inputmode="decimal" placeholder="0,00" value="${o?(o.importo/100).toFixed(2).replace('.',','):''}">
     <label>Data</label><input id="f_data" type="date" value="${o?o.data:today()}">
@@ -609,7 +609,7 @@ const App={
     if(!imp||imp<=0)return setErr('Importo non valido (es. 12,50)');
     if(!Core.isISO(data))return setErr('Data non valida');
     if(!acct(conto))return setErr('Seleziona un conto');
-    if(tipo==='uscita'&&!val('f_cat')&&val('f_fondo')&&!val('f_nota').trim())return setErr('Scrivi cosa hai acquistato: compare nel resoconto del fondo');
+    if(tipo==='uscita'&&!val('f_cat')&&val('f_fondo')&&!val('f_nota').trim())return setErr('Scrivi cosa hai acquistato: compare nel resoconto della categoria');
     if(tipo==='trasferimento'&&(!acct(dest)||dest===conto))return setErr('Scegli due conti diversi');
     const o=origId&&mov(origId);
     if(tipo!=='entrata'){const cur=(D.acc[conto]||0)+(o&&o.contoId===conto&&o.tipo!=='entrata'?o.importo:0);
@@ -637,12 +637,12 @@ const App={
     closeSheet();render();toast('Movimento annullato');
   },
 
-  /* --- categorie --- */
+  /* --- spese programmate --- */
   catSheet(id){
     const c=id?cat(id):null,acc=c?(D.cat[c.id]||0):0,per=c?.periodicita||'mensile',pl=c&&c.periodicita!=='variabile'?planOf(c):null;
     const liq=S.accounts.filter(a=>a.tipo!=='bene'&&(a.attiva!==false||c?.contoAppoggioId===a.id));
     const det=pl&&pl.stato!=='nopiano'?`<div class="card"><div class="row"><span>Previsto</span><b>${fmt(c.importoPrevisto)}</b></div><div class="row"><span>Già accantonato</span><b>${fmt(acc)} (${pl.pct}%)</b></div><div class="row"><span>Ancora necessario</span><b>${fmt(pl.residuo)}</b></div>${pl.residuo>0?`<div class="row"><span>Quota consigliata</span><b>${fmt(pl.quota)}</b></div><div class="sub">${pl.N?pl.N+' mesi fino alla scadenza':'da accantonare subito'}${pl.stato==='scaduta'?' · scadenza superata':''}</div>`:''}${pl.ritardo>0?`<div class="row bad"><span>In ritardo di</span><b>${fmt(pl.ritardo)}</b></div>`:''}</div>${c.contoAppoggioId&&pl.residuo>0?`<button class="btn pri full" onclick="App.accCatSheet('${c.id}')">Accantona…</button>`:''}`:c?`<div class="card"><div class="row"><span>Già accantonato</span><b>${fmt(acc)}</b></div></div>`:'';
-    openSheet(`<h3>${c?'Modifica categoria':'Nuova categoria'}</h3>${det}
+    openSheet(`<h3>${c?'Modifica spesa programmata':'Nuova spesa programmata'}</h3>${det}
     ${c&&c.periodicita!=='variabile'&&!c.contoAppoggioId?'<div class="card warn sub">Scegli il conto di appoggio per poter accantonare.</div>':''}
     <label>Nome</label><input id="c_nome" value="${esc(c?.nome||'')}">
     <label>Descrizione</label><input id="c_desc" value="${esc(c?.descrizione||'')}">
@@ -652,7 +652,7 @@ const App={
     <label id="c_il"><span id="c_ilt">Importo previsto (€)</span></label><input id="c_imp" inputmode="decimal" value="${c&&c.importoPrevisto?(c.importoPrevisto/100).toFixed(2).replace('.',','):''}">
     <div id="c_dw"><label>Prossima scadenza</label><input id="c_dt" type="date" value="${c?.prossimaScadenza||''}"><div class="chk"><input type="checkbox" id="c_dp" ${c?.scadDaPagamento?'checked':''}><span>Giorno non fisso (es. bolletta): dopo ogni pagamento la scadenza diventa il 1° del mese di pagamento + periodo</span></div></div>
     <div id="c_aw"><label>Dove tieni questi soldi (conto di appoggio)</label><select id="c_app"><option value="">— scegli —</option>${liq.map(a=>opt(a.id,a.nome,c?.contoAppoggioId===a.id)).join('')}</select></div>
-    <label>Fondo (macro categoria, facoltativo)</label><select id="c_fon" onchange="App.fonChanged()"><option value="">— nessuno —</option>${S.funds.filter(f=>f.attivo!==false||c?.fondoId===f.id).map(f=>opt(f.id,f.nome,c?.fondoId===f.id)).join('')}<option value="__new">+ Nuovo fondo…</option></select>
+    <label>Categoria (facoltativa)</label><select id="c_fon" onchange="App.fonChanged()"><option value="">— nessuno —</option>${S.funds.filter(f=>f.attivo!==false||c?.fondoId===f.id).map(f=>opt(f.id,f.nome,c?.fondoId===f.id)).join('')}<option value="__new">+ Nuova categoria…</option></select>
     <div id="c_fnw" style="display:none"><input id="c_fnew" placeholder="Es. Automobile"></div>
     ${c?'':`<div id="c_accw"><label>Già accantonato (€, facoltativo)</label><input id="c_acc" inputmode="decimal" placeholder="0,00"></div>`}
     <div class="chk"><input type="checkbox" id="c_auto" ${c?.accantonamentoAuto===false?'':'checked'}><span>Accantonamento automatico attivo</span></div>
@@ -661,7 +661,7 @@ const App={
     <label>Note</label><textarea id="c_note" rows="2">${esc(c?.note||'')}</textarea>
     <div class="err" id="ferr"></div>
     <div class="btns"><button class="btn" onclick="App.closeSheet()">Chiudi</button><button class="btn pri" onclick="App.saveCat(${c?`'${c.id}'`:''})">Salva</button></div>
-    ${c?`${acc>0?`<button class="btn full" onclick="App.releaseCat('${c.id}')">Rilascia ${fmt(acc)} accantonati</button>`:''}<button class="btn full" onclick="App.toggleCat('${c.id}')">${c.attiva===false?'Riattiva':'Disattiva'} categoria</button><button class="btn full bad" onclick="App.delCat('${c.id}')">Elimina categoria</button>`:''}`);
+    ${c?`${acc>0?`<button class="btn full" onclick="App.releaseCat('${c.id}')">Rilascia ${fmt(acc)} accantonati</button>`:''}<button class="btn full" onclick="App.toggleCat('${c.id}')">${c.attiva===false?'Riattiva':'Disattiva'} spesa programmata</button><button class="btn full bad" onclick="App.delCat('${c.id}')">Elimina spesa programmata</button>`:''}`);
     App.perChanged();
   },
   fonChanged(){$('#c_fnw').style.display=val('c_fon')==='__new'?'':'none';},
@@ -676,9 +676,9 @@ const App={
   ripSheet(){
     const L=ripEligible();App._rip=L.map(x=>x.c.id);
     const sen=activeCats().filter(c=>c.accantonamentoAuto!==false&&c.periodicita!=='variabile'&&c.prossimaScadenza&&!(c.contoAppoggioId&&acct(c.contoAppoggioId)));
-    const note=sen.length?`<div class="card warn sub">${sen.length} categorie escluse perché senza conto di appoggio.</div>`:'';
-    if(!L.length)return openSheet(`<h3>Ripartizione del mese</h3><div class="card">Niente da accantonare: tutte le categorie sono a posto per questo mese.</div>${note}<button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);
-    openSheet(`<h3>Ripartizione del mese</h3><div class="sub">Quota consigliata per ogni categoria. Non sposta soldi: li riserva sul conto indicato. Puoi modificare gli importi o togliere la spunta.</div>`+
+    const note=sen.length?`<div class="card warn sub">${sen.length} spese programmate escluse perché senza conto di appoggio.</div>`:'';
+    if(!L.length)return openSheet(`<h3>Ripartizione del mese</h3><div class="card">Niente da accantonare: tutte le spese programmate sono a posto per questo mese.</div>${note}<button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);
+    openSheet(`<h3>Ripartizione del mese</h3><div class="sub">Quota consigliata per ogni spesa programmata. Non sposta soldi: li riserva sul conto indicato. Puoi modificare gli importi o togliere la spunta.</div>`+
       L.map(({c,p})=>`<div class="card"><div class="row"><label class="chk" style="margin:0"><input type="checkbox" id="r_in_${c.id}" checked onchange="App.ripTot()"><b>${esc(cn(c))}</b></label><input id="r_q_${c.id}" style="width:110px;text-align:right" inputmode="decimal" value="${(p.quota/100).toFixed(2).replace('.',',')}" oninput="App.ripTot()"></div><div class="sub">Ancora ${fmt(p.residuo)} · ${p.N?p.N+' mesi':'subito'} · su ${esc(accName(c.contoAppoggioId))}${p.stato==='scaduta'?' · <span class="bad">scaduta</span>':''}</div></div>`).join('')+
       `<div class="card"><div class="row"><b>Totale</b><b id="r_tot"></b></div><div id="r_warn" class="sub"></div></div>${note}<div class="err" id="ferr"></div><div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn pri" onclick="App.ripConfirm()">Conferma</button></div>`);
     App.ripTot();
@@ -690,7 +690,7 @@ const App={
     if(!w.length&&tot>D.liquidita)w.push(`Il totale supera la liquidità disponibile (${fmt(D.liquidita)}).`);
     if(inv)w.push('Importo non valido in una riga.');
     $('#r_tot').textContent=fmt(tot);$('#r_warn').innerHTML=w.map(x=>`<div class="bad">${esc(x)}</div>`).join('');},
-  async ripConfirm(){const rows=App.ripRead();if(!rows.length)return setErr('Nessuna categoria selezionata');
+  async ripConfirm(){const rows=App.ripRead();if(!rows.length)return setErr('Nessuna spesa programmata selezionata');
     if(rows.some(r=>!r.q||r.q<=0))return setErr('Controlla gli importi: devono essere maggiori di zero');
     if($('#r_warn').textContent&&!await ask('Attenzione',$('#r_warn').innerHTML,'Procedi comunque'))return;
     const b=newBatch();try{for(const r of rows)createAcc(b,r.c,r.q,curYM());await save(b);}catch(e){return setErr('Errore: '+e.message);}
@@ -706,8 +706,8 @@ const App={
     if(dt&&!Core.isISO(dt))return setErr('Data non valida');
     let acc0=0;if(!id){const t=val('c_acc').trim();if(t){acc0=Core.parseEuro(t);if(acc0===null)return setErr('Importo già accantonato non valido');}}
     let fid=val('c_fon')||null;const b=newBatch();
-    if(fid!=='__new'&&S.categories.some(c=>c.id!==id&&(c.fondoId||null)===fid&&c.nome.toLowerCase()===nome.toLowerCase()))return setErr(fid?'Esiste già una categoria con questo nome in questo fondo':'Esiste già una categoria con questo nome tra quelle senza fondo');
-    if(fid==='__new'){const fn=val('c_fnew').trim();if(!fn)return setErr('Scrivi il nome del nuovo fondo');if(S.funds.some(f=>f.nome.toLowerCase()===fn.toLowerCase()))return setErr('Esiste già un fondo con questo nome');
+    if(fid!=='__new'&&S.categories.some(c=>c.id!==id&&(c.fondoId||null)===fid&&c.nome.toLowerCase()===nome.toLowerCase()))return setErr(fid?'Esiste già una spesa programmata con questo nome in questa categoria':'Esiste già una spesa programmata con questo nome tra quelle senza fondo');
+    if(fid==='__new'){const fn=val('c_fnew').trim();if(!fn)return setErr('Scrivi il nome della nuova categoria');if(S.funds.some(f=>f.nome.toLowerCase()===fn.toLowerCase()))return setErr('Esiste già una categoria con questo nome');
       const nf={id:uid(),nome:fn,descrizione:'',obiettivo:null,contoAppoggioId:null,attivo:true,creatoIl:new Date().toISOString()};S.funds.push(nf);put(b,'funds',nf);fid=nf.id;}
     let c=id&&cat(id);
     if(!c){c={id:uid(),attiva:true,creatoIl:new Date().toISOString()};S.categories.push(c);}
@@ -716,15 +716,15 @@ const App={
     delete c._dt;put(b,'categories',c);
     if(acc0>0&&c.contoAppoggioId)createAcc(b,c,acc0,null,'Accantonato iniziale');
     try{await save(b);}catch(e){return setErr('Errore: '+e.message);}
-    closeSheet();render();toast('Categoria salvata');
+    closeSheet();render();toast('Spesa programmata salvata');
   },
   async toggleCat(id){const c=cat(id);const acc=D.cat[id]||0;
     if(c.attiva!==false&&acc>0&&!await ask('Disattivare?',`Restano ${fmt(acc)} accantonati e continueranno a ridurre la liquidità finché non li rilasci.`,'Disattiva'))return;
-    c.attiva=c.attiva===false;const b=newBatch();put(b,'categories',c);await save(b);closeSheet();render();toast(c.attiva?'Categoria riattivata':'Categoria disattivata');},
+    c.attiva=c.attiva===false;const b=newBatch();put(b,'categories',c);await save(b);closeSheet();render();toast(c.attiva?'Spesa programmata riattivata':'Spesa programmata disattivata');},
   async delCat(id){
     if(S.movements.some(m=>m.categoriaId===id))return toast('Ha movimenti: puoi solo disattivarla (lo storico resta intatto)');
-    if(!await ask('Eliminare la categoria?','Operazione irreversibile (la categoria non ha movimenti).','Elimina',true))return;
-    S.categories=S.categories.filter(c=>c.id!==id);const b=newBatch();b.del.categories.push(id);await save(b);closeSheet();render();toast('Categoria eliminata');},
+    if(!await ask('Eliminare la spesa programmata?','Operazione irreversibile (la spesa programmata non ha movimenti).','Elimina',true))return;
+    S.categories=S.categories.filter(c=>c.id!==id);const b=newBatch();b.del.categories.push(id);await save(b);closeSheet();render();toast('Spesa programmata eliminata');},
   async releaseCat(id){const c=cat(id),acc=D.cat[id]||0;
     if(!await ask('Rilasciare l\'accantonato?',`${fmt(acc)} tornano liquidità disponibile. Il patrimonio non cambia.`,'Rilascia'))return;
     const a=S.accounts.find(a=>a.tipo!=='bene');const b=newBatch();
@@ -741,7 +741,7 @@ const App={
   filtraCat(v){const q=v.trim().toLowerCase().split(/\s+/).filter(Boolean),sel=$('#f_cat'),cur=sel.value;
     const ok=c=>q.every(w=>(c.nome+' '+c.fondo).toLowerCase().includes(w));
     const groups={};App._cats.filter(c=>ok(c)||c.id===cur).forEach(c=>(groups[c.fondo]=groups[c.fondo]||[]).push(c));
-    sel.innerHTML='<option value="">— Spesa non programmata —</option>'+Object.keys(groups).sort((a,b)=>a==='\uffff'?1:b==='\uffff'?-1:COLL.compare(a,b)).map(g=>`<optgroup label="${esc(g==='\uffff'?'Senza fondo':g)}">${groups[g].map(c=>opt(c.id,c.label,c.id===cur)).join('')}</optgroup>`).join('');
+    sel.innerHTML='<option value="">— Spesa non programmata —</option>'+Object.keys(groups).sort((a,b)=>a==='\uffff'?1:b==='\uffff'?-1:COLL.compare(a,b)).map(g=>`<optgroup label="${esc(g==='\uffff'?'Senza categoria':g)}">${groups[g].map(c=>opt(c.id,c.label,c.id===cur)).join('')}</optgroup>`).join('');
     sel.value=cur;},
   repPer(k){repPeriodo=k;render();},
   repDates(){repDa=val('r_da');repA=val('r_a');render();},repContoSet(v){repConto=v;render();},repMore(){repAll=!repAll;render();},
@@ -754,43 +754,43 @@ const App={
     const f=fund(id),st=fundStats(f),a=acct(f.contoAppoggioId);
     openSheet(`<h3>${esc(f.nome)}${f.attivo===false?' (disattivato)':''}</h3>${f.descrizione?`<div class="sub" style="margin:-6px 0 8px">${esc(f.descrizione)}</div>`:''}
     <div class="card"><div class="row"><span>Accantonato</span><b>${fmt(st.saldo)}</b></div>${st.target?`<div class="row"><span>${f.obiettivo?'Obiettivo':'Previsto dalle voci'}</span><b>${fmt(st.target)} (${st.pct}%)</b></div>`:''}<div class="row"><span>Ancora necessario (voci)</span><b>${fmt(st.residuo)}</b></div><div class="row"><span>Quota consigliata</span><b>${fmt(st.quota)}</b></div>${st.sc?`<div class="row"><span>Prossima scadenza</span><span>${fdate(st.sc)}</span></div>`:''}${st.ritardo>0?`<div class="row bad"><span>In ritardo di</span><b>${fmt(st.ritardo)}</b></div>`:''}${st.libera>0?`<div class="row"><span>di cui quota libera</span><span>${fmt(st.libera)}${a?' su '+esc(a.nome):''}</span></div>`:''}</div>
-    <h2>Voci del fondo</h2>${st.cs.length?st.cs.map(c=>`<div class="item" onclick="App.catSheet('${c.id}')"><div class="row"><b>${esc(c.nome)}${c.attiva===false?' (disattivata)':''}</b><span>${c.periodicita==='variabile'&&!c.importoPrevisto?'senza budget':fmt(D.cat[c.id]||0)+' / '+fmt(c.importoPrevisto)}</span></div><div class="sub">${c.prossimaScadenza?'scad. '+fdate(c.prossimaScadenza):PERIOD[c.periodicita]}</div></div>`).join(''):'<div class="card sub">Nessuna voce. Assegna il fondo a una categoria dal suo modulo.</div>'}
+    <h2>Spese della categoria</h2>${st.cs.length?st.cs.map(c=>`<div class="item" onclick="App.catSheet('${c.id}')"><div class="row"><b>${esc(c.nome)}${c.attiva===false?' (disattivata)':''}</b><span>${c.periodicita==='variabile'&&!c.importoPrevisto?'senza budget':fmt(D.cat[c.id]||0)+' / '+fmt(c.importoPrevisto)}</span></div><div class="sub">${c.prossimaScadenza?'scad. '+fdate(c.prossimaScadenza):PERIOD[c.periodicita]}</div></div>`).join(''):'<div class="card sub">Nessuna voce. Assegna la categoria a una spesa programmata dal suo modulo.</div>'}
     <button class="btn pri full" onclick="App.fundAccSheet('${id}')">Accantona quota libera…</button>
     ${st.libera>0?`<button class="btn full" onclick="App.releaseFund('${id}')">Rilascia ${fmt(st.libera)} di quota libera</button>`:''}
-    <button class="btn full" onclick="App.fundForm('${id}')">Modifica fondo</button>
-    <button class="btn full" onclick="App.toggleFund('${id}')">${f.attivo===false?'Riattiva':'Disattiva'} fondo</button>
-    <button class="btn full bad" onclick="App.delFund('${id}')">Elimina fondo</button>
+    <button class="btn full" onclick="App.fundForm('${id}')">Modifica categoria</button>
+    <button class="btn full" onclick="App.toggleFund('${id}')">${f.attivo===false?'Riattiva':'Disattiva'} categoria</button>
+    <button class="btn full bad" onclick="App.delFund('${id}')">Elimina categoria</button>
     <button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);
   },
   fundForm(id){
     const f=id?fund(id):null,liq=S.accounts.filter(a=>a.tipo!=='bene'&&(a.attiva!==false||f?.contoAppoggioId===a.id));
-    openSheet(`<h3>${f?'Modifica fondo':'Nuovo fondo'}</h3><label>Nome</label><input id="fo_nome" value="${esc(f?.nome||'')}" placeholder="Es. Automobile"><label>Descrizione</label><input id="fo_desc" value="${esc(f?.descrizione||'')}"><label>Obiettivo (€, facoltativo)</label><input id="fo_obi" inputmode="decimal" value="${f?.obiettivo?(f.obiettivo/100).toFixed(2).replace('.',','):''}"><div class="sub">Se vuoto, l'obiettivo è la somma degli importi previsti delle voci.</div><label>Conto per la quota libera (facoltativo)</label><select id="fo_app"><option value="">— nessuno —</option>${liq.map(a=>opt(a.id,a.nome,f?.contoAppoggioId===a.id)).join('')}</select><div class="sub">Serve solo per accantonare somme senza una voce (es. imprevisti).</div><div class="err" id="ferr"></div><div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn pri" onclick="App.saveFund(${f?`'${f.id}'`:''})">Salva</button></div>`);
+    openSheet(`<h3>${f?'Modifica categoria':'Nuova categoria'}</h3><label>Nome</label><input id="fo_nome" value="${esc(f?.nome||'')}" placeholder="Es. Automobile"><label>Descrizione</label><input id="fo_desc" value="${esc(f?.descrizione||'')}"><label>Obiettivo (€, facoltativo)</label><input id="fo_obi" inputmode="decimal" value="${f?.obiettivo?(f.obiettivo/100).toFixed(2).replace('.',','):''}"><div class="sub">Se vuoto, l'obiettivo è la somma degli importi previsti delle voci.</div><label>Conto per la quota libera (facoltativo)</label><select id="fo_app"><option value="">— nessuno —</option>${liq.map(a=>opt(a.id,a.nome,f?.contoAppoggioId===a.id)).join('')}</select><div class="sub">Serve solo per accantonare somme senza una voce (es. imprevisti).</div><div class="err" id="ferr"></div><div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn pri" onclick="App.saveFund(${f?`'${f.id}'`:''})">Salva</button></div>`);
   },
   async saveFund(id){
     const nome=val('fo_nome').trim();if(!nome)return setErr('Inserisci il nome');
-    if(S.funds.some(f=>f.id!==id&&f.nome.toLowerCase()===nome.toLowerCase()))return setErr('Esiste già un fondo con questo nome');
+    if(S.funds.some(f=>f.id!==id&&f.nome.toLowerCase()===nome.toLowerCase()))return setErr('Esiste già una categoria con questo nome');
     let obi=null;if(val('fo_obi').trim()){obi=Core.parseEuro(val('fo_obi'));if(!obi)return setErr('Obiettivo non valido');}
     const b=newBatch();let f=id&&fund(id);if(!f){f={id:uid(),attivo:true,creatoIl:new Date().toISOString()};S.funds.push(f);}
     Object.assign(f,{nome,descrizione:val('fo_desc').trim(),obiettivo:obi,contoAppoggioId:val('fo_app')||null});put(b,'funds',f);
     try{await save(b);}catch(e){return setErr('Errore: '+e.message);}
-    closeSheet();pianoTab='fondi';render();toast('Fondo salvato');
+    closeSheet();pianoTab='fondi';render();toast('Categoria salvata');
   },
   fundAccSheet(id){const f=fund(id),a=acct(f.contoAppoggioId);
-    if(!a)return toast('Imposta prima il conto per la quota libera (Modifica fondo)');
+    if(!a)return toast('Imposta prima il conto per la quota libera (Modifica categoria)');
     openSheet(`<h3>Accantona · ${esc(f.nome)}</h3><div class="card"><div class="row"><span>Conto</span><span>${esc(a.nome)}</span></div><div class="row"><span>Libero su quel conto</span><b class="${libero(a)<0?'bad':''}">${fmt(libero(a))}</b></div></div><div class="sub">Non sposta denaro: lo riserva su ${esc(a.nome)}, per spese senza una voce (es. imprevisti).</div><label>Importo (€)</label><input id="x_imp" inputmode="decimal"><div class="err" id="ferr"></div><div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn pri" onclick="App.saveFundAcc('${id}')">Conferma</button></div>`);},
   async saveFundAcc(id){const f=fund(id),a=acct(f.contoAppoggioId),imp=Core.parseEuro(val('x_imp'));if(!imp||imp<=0)return setErr('Importo non valido');
     if(imp>libero(a)&&!await ask('Libero insufficiente',`Su "${esc(a.nome)}" sono liberi ${fmt(libero(a))}: ne mancano ${fmt(imp-libero(a))}. Procedere comunque?`,'Procedi'))return;
-    const b=newBatch();try{createFundAcc(b,f,imp);await save(b);}catch(e){return setErr('Errore: '+e.message);}closeSheet();render();toast('Accantonato nel fondo');},
+    const b=newBatch();try{createFundAcc(b,f,imp);await save(b);}catch(e){return setErr('Errore: '+e.message);}closeSheet();render();toast('Accantonato nella categoria');},
   async releaseFund(id){const f=fund(id),n=D.fd[id]||0;
     if(!await ask('Rilasciare la quota libera?',`${fmt(n)} tornano liquidità disponibile. Il patrimonio non cambia.`,'Rilascia'))return;
     const b=newBatch();createFundAcc(b,f,n,'rilascio');await save(b);closeSheet();render();toast('Quota libera rilasciata');},
   async toggleFund(id){const f=fund(id),st=fundStats(f);
-    if(f.attivo!==false&&(st.saldo!==0||st.act.length))return toast('Svuota il fondo e togli le voci attive prima di disattivarlo');
-    f.attivo=f.attivo===false;const b=newBatch();put(b,'funds',f);await save(b);closeSheet();render();toast(f.attivo?'Fondo riattivato':'Fondo disattivato');},
+    if(f.attivo!==false&&(st.saldo!==0||st.act.length))return toast('Svuota la categoria e togli le voci attive prima di disattivarla');
+    f.attivo=f.attivo===false;const b=newBatch();put(b,'funds',f);await save(b);closeSheet();render();toast(f.attivo?'Categoria riattivata':'Categoria disattivata');},
   async delFund(id){
     if(S.categories.some(c=>c.fondoId===id)||S.movements.some(m=>m.fondoId===id||m.istantaneaFondo?.id===id))return toast('Ha voci o storico: puoi solo disattivarlo');
-    if(!await ask('Eliminare il fondo?','Operazione irreversibile (il fondo non ha voci né movimenti).','Elimina',true))return;
-    S.funds=S.funds.filter(f=>f.id!==id);const b=newBatch();b.del.funds.push(id);await save(b);closeSheet();render();toast('Fondo eliminato');},
+    if(!await ask('Eliminare la categoria?','Operazione irreversibile (la categoria non ha voci né movimenti).','Elimina',true))return;
+    S.funds=S.funds.filter(f=>f.id!==id);const b=newBatch();b.del.funds.push(id);await save(b);closeSheet();render();toast('Categoria eliminata');},
 
   /* --- conti --- */
   accSheet(id){
@@ -819,8 +819,8 @@ const App={
     try{await save(b);}catch(e){return setErr('Errore: '+e.message);}
     closeSheet();render();toast('Conto salvato');
   },
-  async toggleAcc(id){const a=acct(id);if(a.attiva!==false&&(S.categories.some(c=>c.contoAppoggioId===id&&c.attiva!==false)||S.funds.some(f=>f.contoAppoggioId===id&&f.attivo!==false)))return toast('È il conto di appoggio di una categoria: cambialo prima');if(a.attiva!==false&&(D.acc[id]||0)!==0)return toast('Il saldo deve essere zero per disattivare');a.attiva=a.attiva===false;const b=newBatch();put(b,'accounts',a);await save(b);closeSheet();render();},
-  async delAcc(id){if(S.categories.some(c=>c.contoAppoggioId===id)||S.funds.some(f=>f.contoAppoggioId===id))return toast('È il conto di appoggio di una categoria: cambialo prima');if(!await ask('Eliminare il conto?','Operazione irreversibile: il conto non ha movimenti oltre al saldo iniziale.','Elimina',true))return;
+  async toggleAcc(id){const a=acct(id);if(a.attiva!==false&&(S.categories.some(c=>c.contoAppoggioId===id&&c.attiva!==false)||S.funds.some(f=>f.contoAppoggioId===id&&f.attivo!==false)))return toast('È il conto di appoggio di una spesa programmata: cambialo prima');if(a.attiva!==false&&(D.acc[id]||0)!==0)return toast('Il saldo deve essere zero per disattivare');a.attiva=a.attiva===false;const b=newBatch();put(b,'accounts',a);await save(b);closeSheet();render();},
+  async delAcc(id){if(S.categories.some(c=>c.contoAppoggioId===id)||S.funds.some(f=>f.contoAppoggioId===id))return toast('È il conto di appoggio di una spesa programmata: cambialo prima');if(!await ask('Eliminare il conto?','Operazione irreversibile: il conto non ha movimenti oltre al saldo iniziale.','Elimina',true))return;
     const b=newBatch();S.movements=S.movements.filter(m=>{if(m.contoId===id){b.del.movements.push(m.id);return false;}return true;});S.accounts=S.accounts.filter(a=>a.id!==id);b.del.accounts.push(id);await save(b);closeSheet();render();toast('Conto eliminato');},
   valSheet(id){const a=acct(id),bene=a.tipo==='bene';
     openSheet(`<h3>${bene?'Aggiorna valore':'Correggi saldo'} · ${esc(a.nome)}</h3><div class="sub">${bene?'Valore':'Saldo'} attuale ${fmt(D.acc[id]||0)}</div>${bene?'':'<div class="sub" style="margin-top:6px">Inserisci il saldo reale del conto: l\'app registra la differenza come correzione, senza contarla tra entrate e uscite.</div>'}<label>${bene?'Nuovo valore (€)':'Saldo reale (€)'}</label><input id="v_new" inputmode="decimal"><div class="err" id="ferr"></div><div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn pri" onclick="App.saveVal('${id}')">Salva</button></div>`);},
@@ -845,7 +845,7 @@ const App={
     <label>Carattere</label>${seg('font',Object.entries(FONTS).map(([k,v])=>[k,v[0]]),'sys')}<div class="sub">Il monospazio allinea meglio le cifre.</div>
     <div class="btns"><button class="btn" onclick="App.setLook('reset')">Ripristina predefiniti</button><button class="btn pri" onclick="App.closeSheet()">Fatto</button></div>`);},
   async setLook(k,v){const st=S.settings;if(k==='reset'){['tema','testo','densita','font','colore','palette','aiuti'].forEach(x=>delete st[x]);}else st[k]=v;applyTheme();const b=newBatch();put(b,'settings',st);try{await save(b);}catch(e){toast('Salvataggio fallito');}App.lookSheet();},
-  checkSheet(){const e=Core.checkIntegrity(S);openSheet(`<h3>Verifica integrità</h3>${e.length?`<div class="card warn"><b class="bad">${e.length} problemi</b><pre>${esc(e.join('\n'))}</pre></div>`:`<div class="card"><b class="ok">Nessuna anomalia</b><div class="sub">${S.movements.length} movimenti, ${S.accounts.length} conti, ${S.categories.length} categorie. Saldi coerenti con lo storico.</div></div>`}<button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);},
+  checkSheet(){const e=Core.checkIntegrity(S);openSheet(`<h3>Verifica integrità</h3>${e.length?`<div class="card warn"><b class="bad">${e.length} problemi</b><pre>${esc(e.join('\n'))}</pre></div>`:`<div class="card"><b class="ok">Nessuna anomalia</b><div class="sub">${S.movements.length} movimenti, ${S.accounts.length} conti, ${S.categories.length} spese programmate. Saldi coerenti con lo storico.</div></div>`}<button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);},
 
   /* --- backup e ripristino --- */
   async exportBackup(){
@@ -863,8 +863,8 @@ const App={
     const r=Core.validateBackup(obj);
     if(!r.ok)return openSheet(`<h3>Ripristino rifiutato</h3><div class="card warn"><b class="bad">Il file non ha superato i controlli</b><pre>${esc(r.errors.join('\n'))}</pre></div><div class="sub">I dati attuali non sono stati toccati.</div><button class="btn full" onclick="App.closeSheet()">Chiudi</button>`);
     App._pending=r.dati;App._pendingAt=obj.esportatoIl;const d=r.dati;
-    openSheet(`<h3>Ripristino</h3><div class="card"><b class="ok">File valido</b><div class="sub">Esportato il ${new Date(obj.esportatoIl).toLocaleString('it-IT')}<br>Contiene: ${d.accounts.length} conti, ${d.categories.length} categorie, ${d.movements.length} movimenti, ${d.funds.length} fondi</div></div>
-    <div class="card warn"><b class="bad">Attenzione</b><div class="sub">Dati attuali: ${S.accounts.length} conti, ${S.categories.length} categorie, ${S.movements.length} movimenti. Verranno <b>sostituiti completamente</b>.</div></div>
+    openSheet(`<h3>Ripristino</h3><div class="card"><b class="ok">File valido</b><div class="sub">Esportato il ${new Date(obj.esportatoIl).toLocaleString('it-IT')}<br>Contiene: ${d.accounts.length} conti, ${d.categories.length} spese programmate, ${d.movements.length} movimenti, ${d.funds.length} categorie</div></div>
+    <div class="card warn"><b class="bad">Attenzione</b><div class="sub">Dati attuali: ${S.accounts.length} conti, ${S.categories.length} spese programmate, ${S.movements.length} movimenti. Verranno <b>sostituiti completamente</b>.</div></div>
     <button class="btn full" onclick="App.exportBackup()">Salva prima un backup dei dati attuali</button>
     <div class="chk"><input type="checkbox" id="r_ok" onchange="$('#r_go').disabled=!this.checked"><span>Ho capito: i dati attuali verranno sostituiti</span></div>
     <div class="btns"><button class="btn" onclick="App.closeSheet()">Annulla</button><button class="btn bad" id="r_go" disabled onclick="App.doRestore()">Sostituisci tutto</button></div>`);
@@ -906,7 +906,7 @@ App.forgotFile=async function(file){let obj,r;
   try{obj=JSON.parse(await file.text());r=Core.validateBackup(obj);}catch(e){r={ok:false,errors:['File non leggibile']};}
   if(!r.ok){App._forgot=false;$('#lock').innerHTML=`<div class="card warn" style="max-width:360px"><b class="bad">File rifiutato</b><pre style="white-space:pre-wrap;text-align:left">${esc(r.errors.join('\n'))}</pre><div class="sub">Nulla è stato modificato.</div></div><button class="btn" onclick="lockDraw()">Indietro</button>`;return;}
   App._pending=r.dati;App._pendingAt=obj.esportatoIl;const d=r.dati;
-  $('#lock').innerHTML=`<div class="card" style="max-width:360px;text-align:left"><b class="ok">File valido</b><div class="sub">Esportato il ${new Date(obj.esportatoIl).toLocaleString('it-IT')}<br>${d.accounts.length} conti, ${d.categories.length} categorie, ${d.movements.length} movimenti, ${d.funds.length} fondi</div></div>
+  $('#lock').innerHTML=`<div class="card" style="max-width:360px;text-align:left"><b class="ok">File valido</b><div class="sub">Esportato il ${new Date(obj.esportatoIl).toLocaleString('it-IT')}<br>${d.accounts.length} conti, ${d.categories.length} spese programmate, ${d.movements.length} movimenti, ${d.funds.length} categorie</div></div>
   <div class="card warn sub" style="max-width:360px;text-align:left"><b class="bad">I dati attuali (${S.movements.length} movimenti) verranno sostituiti e il PIN rimosso.</b></div>
   <label class="chk"><input type="checkbox" id="r_ok" onchange="$('#r_go').disabled=!this.checked"><span>Ho capito</span></label>
   <button class="btn bad" id="r_go" disabled onclick="App.doRestore()">Sostituisci tutto e sblocca</button><button class="lk" onclick="App._forgot=false;lockDraw()">Annulla</button>`;};
